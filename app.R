@@ -104,7 +104,7 @@ TIPS <- list(
   refs    = "Adds the target range (green), threshold (orange) and limit (red) to the spawning biomass chart.",
   hist    = paste0("Adds the model's historical spawning biomass, ", HIST_START, "–", HIST_END, ", to the spawning biomass
              chart (black line). DPIRD reports catches by financial year and there are no catch data yet for 2024/25,
-             so a dotted line joins ", HIST_END, " to the scenarios' common start in ", START, "."),
+             so there is a gap between ", HIST_END, " and the scenarios' common start in ", START, "."),
   bau     = "Adds the no spawning closure scenario (dashed line): existing NTZs only, no spawning closure.",
   fixed   = paste0("Keeps the ", closure_lab(CL_FIXED), " with no new recovery zones on the charts (purple line) as a
              fixed comparison, whatever is selected above."),
@@ -218,7 +218,7 @@ ui <- page_sidebar(
               tags$li(paste0("Values are relative to the unfished level. All scenarios start from the same stock in ", START, ".")),
               tags$li(paste0("The historical spawning biomass (", HIST_START, "–", HIST_END, ") is the model's estimate from
                  recorded catches. DPIRD reports catches by financial year and no catch data have been released for 2024/25,
-                 so the dotted line from ", HIST_END, " to ", START, " only joins the two and is not modelled.")),
+                 so the years between ", HIST_END, " and ", START, " are left as a gap.")),
               tags$li("Differences between scenarios are given in percentage points (pts) of unfished."),
               tags$li("No spawning closure keeps the existing no-take zones with no closure. 'No new recovery zones'
                  keeps the existing no-take zones and adds the spawning closure."),
@@ -291,12 +291,9 @@ server <- function(input, output, session) {
                        line = list(width = 0), hoverinfo = "skip", showlegend = FALSE)
     }
     if (hist_on) {
-      # historical trajectory, then a dotted line across the unmodelled gap to the scenarios' common start
-      p <- p |>
-        add_lines(x = HIST$year, y = HIST$m_pct, name = "Historical", hovertemplate = "%{y:.0f}%",
-                  line = list(color = HIST_COL, width = 2), showlegend = FALSE) |>
-        add_lines(x = c(HIST_END, START), y = c(last(HIST$m_pct), start_level(metric)), hoverinfo = "skip",
-                  line = list(color = HIST_COL, width = 1.5, dash = "dot"), showlegend = FALSE)
+      # historical trajectory; the unmodelled years before the scenarios start are left as a gap
+      p <- add_lines(p, x = HIST$year, y = HIST$m_pct, name = "Historical", hovertemplate = "%{y:.0f}%",
+                     line = list(color = HIST_COL, width = 2), showlegend = FALSE)
     }
     for (k in keys) {
       p <- add_lines(p, x = L[[k]]$year, y = L[[k]]$m, name = SHORT()[[k]], hovertemplate = "%{y:.0f}%",
