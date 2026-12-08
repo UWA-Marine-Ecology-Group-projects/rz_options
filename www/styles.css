@@ -51,6 +51,7 @@ body { background: #f4f6f8; }
 .chart-legend { display: flex; flex-wrap: wrap; justify-content: center; gap: 0.3rem 1.5rem; font-size: 0.85rem; color: #495057; }
 .chart-legend .item { display: inline-flex; align-items: center; gap: 0.45rem; }
 .swatch { display: inline-block; flex: none; width: 1.5rem; border-top: 2.5px solid; }
+.swatch-hist { border-color: #212529; border-top-width: 2px; }
 .swatch-rz { border-color: #1d6fa5; }
 .swatch-cl { border-color: #d9622b; }
 .swatch-fx { border-color: #7a4fa0; border-top-width: 2px; }

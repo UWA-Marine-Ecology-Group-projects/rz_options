@@ -23,6 +23,13 @@ S     <- load_scenarios("data")
 START <- min(S$year)
 END   <- max(S$year)
 CLOSURES <- CLOSURES[CLOSURES %in% S$closure]  # only closure lengths that have been modelled
+
+# historical spawning biomass, shown on the biomass chart when ticked in the sidebar
+HIST       <- load_history("data")
+HIST_START <- min(HIST$year)
+HIST_END   <- max(HIST$year)
+HIST_COL   <- "#212529"
+
 # spawning-biomass reference levels (% unfished), shown on the biomass chart when ticked in the sidebar
 REF <- list(target = c(40, 60), threshold = 30, limit = 20)
 REF_COL <- c(target = "rgba(144,238,144,0.35)", threshold = "#f0a030", limit = "#e03c31")
@@ -95,6 +102,9 @@ about_modal <- function() {
 
 TIPS <- list(
   refs    = "Adds the target range (green), threshold (orange) and limit (red) to the spawning biomass chart.",
+  hist    = paste0("Adds the model's historical spawning biomass, ", HIST_START, "–", HIST_END, ", to the spawning biomass
+             chart (black line). DPIRD reports catches by financial year and there are no catch data yet for 2024/25,
+             so a dotted line joins ", HIST_END, " to the scenarios' common start in ", START, "."),
   bau     = "Adds the no spawning closure scenario (dashed line): existing NTZs only, no spawning closure.",
   fixed   = paste0("Keeps the ", closure_lab(CL_FIXED), " with no new recovery zones on the charts (purple line) as a
              fixed comparison, whatever is selected above."),
@@ -124,6 +134,7 @@ sidebar_ui <- sidebar(
   hr(),
   checkboxInput("bau", info("Show no spawning closure option on plots", TIPS$bau), FALSE),
   checkboxInput("fixed", info(paste0("Always show ", CL_FIXED, "-month closure, no new zones"), TIPS$fixed), FALSE),
+  checkboxInput("hist", info(paste0("Show historical spawning biomass (", HIST_START, "–", HIST_END, ")"), TIPS$hist), FALSE),
   checkboxInput("refs", info("Show reference levels", TIPS$refs), FALSE),
   checkboxInput("band", info("Show 95% interval", TIPS$band), FALSE),
   actionButton("reset", "Reset", icon = icon("rotate-left"), class = "btn-sm btn-link px-0")
@@ -205,11 +216,13 @@ ui <- page_sidebar(
               tags$li("Each line is the median of 200 simulations for one modelled scenario; the band is the 2.5th to 97.5th
                  percentile."),
               tags$li(paste0("Values are relative to the unfished level. All scenarios start from the same stock in ", START, ".")),
+              tags$li(paste0("The historical spawning biomass (", HIST_START, "–", HIST_END, ") is the model's estimate from
+                 recorded catches. DPIRD reports catches by financial year and no catch data have been released for 2024/25,
+                 so the dotted line from ", HIST_END, " to ", START, " only joins the two and is not modelled.")),
               tags$li("Differences between scenarios are given in percentage points (pts) of unfished."),
               tags$li("No spawning closure keeps the existing no-take zones with no closure. 'No new recovery zones'
                  keeps the existing no-take zones and adds the spawning closure."),
-              tags$li(if (all(is.na(S$rel_lo))) "All scenarios shown are medians only, without a 95% interval." else
-                "Some scenarios, including the 4-month (Dec–Mar), 8-month (Oct–May) and 10-month closures and recovery zones
+              tags$li("Some scenarios, including the 4-month (Dec–Mar) and 8-month (Oct–May) closures and recovery zones
                  with no spawning closure, are medians only, without a 95% interval.")
       ),
       div(class = "small text-secondary refs",
@@ -241,6 +254,7 @@ server <- function(input, output, session) {
     updateSliderTextInput(session, "rz", selected = RZ0)
     updateCheckboxInput(session, "bau", value = FALSE)
     updateCheckboxInput(session, "fixed", value = FALSE)
+    updateCheckboxInput(session, "hist", value = FALSE)
     updateCheckboxInput(session, "refs", value = FALSE)
     updateCheckboxInput(session, "band", value = FALSE)
     updateSliderInput(session, "grid_year", value = REPORT_YEAR)
@@ -268,28 +282,51 @@ server <- function(input, output, session) {
     L <- scenario_lines(S, metric, rz(), closure(), fixed())
     if (!show_bau()) L$bau <- NULL  # no-closure line only when ticked in the sidebar, or no closure is selected
     keys <- intersect(c("bau", "fx", "cl", "rz"), names(L)[!map_lgl(L, is.null)])
+    hist_on <- isTRUE(input$hist) && metric == "biomass"  # history only exists for spawning biomass
+    x_min   <- if (hist_on) HIST_START else START
+    
     p <- plot_ly()
     if (input$band) for (k in keys[!map_lgl(keys, \(k) all(is.na(L[[k]]$lo)))]) {  # some runs have no interval
       p <- add_ribbons(p, x = L[[k]]$year, ymin = L[[k]]$lo, ymax = L[[k]]$hi, fillcolor = BAND[[k]],
                        line = list(width = 0), hoverinfo = "skip", showlegend = FALSE)
+    }
+    if (hist_on) {
+      # historical trajectory, then a dotted line across the unmodelled gap to the scenarios' common start
+      p <- p |>
+        add_lines(x = HIST$year, y = HIST$m_pct, name = "Historical", hovertemplate = "%{y:.0f}%",
+                  line = list(color = HIST_COL, width = 2), showlegend = FALSE) |>
+        add_lines(x = c(HIST_END, START), y = c(last(HIST$m_pct), start_level(metric)), hoverinfo = "skip",
+                  line = list(color = HIST_COL, width = 1.5, dash = "dot"), showlegend = FALSE)
     }
     for (k in keys) {
       p <- add_lines(p, x = L[[k]]$year, y = L[[k]]$m, name = SHORT()[[k]], hovertemplate = "%{y:.0f}%",
                      line = list(color = COL[[k]], width = if (k %in% c("bau", "fx")) 2 else 2.5, dash = if (k == "bau") "dash" else "solid"),
                      showlegend = FALSE)
     }
-    start_line <- list(type = "line", xref = "paper", x0 = 0, x1 = 1, y0 = start_level(metric), y1 = start_level(metric),
+    # starting level across the scenario years only, so it doesn't cut through the history
+    start_line <- list(type = "line", xref = "x", x0 = START, x1 = END + 1, y0 = start_level(metric), y1 = start_level(metric),
                        line = list(color = "#adb5bd", width = 1, dash = "dot"))
     refs_on <- isTRUE(input$refs) && metric == "biomass"
     ref_shapes <- if (refs_on) list(
-      list(type = "rect", xref = "x", x0 = START, x1 = END, y0 = REF$target[1], y1 = REF$target[2],
+      list(type = "rect", xref = "x", x0 = x_min, x1 = END, y0 = REF$target[1], y1 = REF$target[2],
            fillcolor = REF_COL[["target"]], line = list(width = 0), layer = "below"),
       list(type = "line", xref = "paper", x0 = 0, x1 = 1, y0 = REF$threshold, y1 = REF$threshold,
            line = list(color = REF_COL[["threshold"]], width = 1.5)),
       list(type = "line", xref = "paper", x0 = 0, x1 = 1, y0 = REF$limit, y1 = REF$limit,
            line = list(color = REF_COL[["limit"]], width = 1.5))
     )
-    ytop <- max(ymax_for(metric, input$band), if (refs_on) REF$target[2]) * 1.05
+    # with the history shown, a thin divider and labels separate the historical estimate from the scenarios
+    divider_x <- mean(c(HIST_END, START))
+    era_shapes <- if (hist_on) list(
+      list(type = "line", xref = "x", yref = "paper", x0 = divider_x, x1 = divider_x, y0 = 0, y1 = 1,
+           line = list(color = "#ced4da", width = 1))
+    )
+    era_labels <- if (hist_on) list(
+      list(text = "Historical", x = divider_x, xanchor = "right", xshift = -4),
+      list(text = "Scenarios", x = divider_x, xanchor = "left", xshift = 4)
+    ) |> map(\(a) c(a, list(xref = "x", yref = "paper", y = 1, yanchor = "top", showarrow = FALSE,
+                            font = list(size = 11, color = "#6c757d"))))
+    ytop <- max(ymax_for(metric, input$band), if (refs_on) REF$target[2], if (hist_on) max(HIST$m_pct)) * 1.05
     
     # scenarios asked for but not run for this metric
     missing <- c(if (rz() != "None" && is.null(L$rz)) NAMES()[["rz"]],
@@ -298,6 +335,7 @@ server <- function(input, output, session) {
       list(list(text = paste0(missing, ": not yet modelled for ", tolower(METRICS[[metric]]), collapse = "<br>"),
                 xref = "paper", yref = "paper", x = 0.02, y = 0.98, xanchor = "left", yanchor = "top", align = "left",
                 showarrow = FALSE, font = list(color = "#6c757d")))
+    ticks <- if (hist_on) seq(ceiling(x_min / 10) * 10, END, by = 10) else seq(START, END, by = 5)
     p |>
       layout(
         font = list(family = "Source Sans 3, sans-serif", size = 13, color = "#495057"),
@@ -305,12 +343,12 @@ server <- function(input, output, session) {
         # system font for hover labels: plotly sizes the box before web fonts load, which clipped the text
         hoverlabel = list(font = list(family = "system-ui, -apple-system, 'Segoe UI', Arial, sans-serif", size = 13)),
         margin = list(l = 10, r = 10, t = 10, b = 10),
-        xaxis = list(title = "", tickvals = seq(START, END, by = 5), range = c(START - 1, END + 1), showgrid = FALSE,
+        xaxis = list(title = "", tickvals = ticks, range = c(x_min - 1, END + 1), showgrid = FALSE,
                      fixedrange = TRUE),
         yaxis = list(title = list(text = YLAB[[metric]], standoff = 10), automargin = TRUE, ticksuffix = "%",
                      range = c(0, ytop), gridcolor = "#e9ecef", zeroline = FALSE, fixedrange = TRUE),
-        shapes = c(ref_shapes, list(start_line)),
-        annotations = note
+        shapes = c(ref_shapes, era_shapes, list(start_line)),
+        annotations = c(note, era_labels)
       ) |>
       config(displayModeBar = FALSE)
   }
@@ -320,7 +358,10 @@ server <- function(input, output, session) {
     L <- scenario_lines(S, metric, rz(), closure(), fixed())
     keys <- c("rz", "cl", "fx", "bau")[c(!is.null(L$rz), !is.null(L$cl), !is.null(L$fx), show_bau())]
     refs <- if (isTRUE(input$refs) && metric == "biomass") names(REF_NAMES)
+    hist <- if (isTRUE(input$hist) && metric == "biomass")
+      span(class = "item", span(class = "swatch swatch-hist"), paste0("Historical (", HIST_START, "–", HIST_END, ")"))
     div(class = "chart-legend",
+        hist,
         map(keys, \(k) span(class = "item", span(class = paste("swatch", paste0("swatch-", k))), NAMES()[[k]])),
         map(refs, \(k) span(class = "item", span(class = paste("swatch", paste0("swatch-", k))), REF_NAMES[[k]])))
   }
